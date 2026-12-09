@@ -2117,6 +2117,23 @@ function bump(kind) {
 let jaVoice = null;
 const loadVoice = () => { try { const v = speechSynthesis.getVoices(); jaVoice = v.find(x => /ja[-_]JP/i.test(x.lang)) || v.find(x => /^ja/i.test(x.lang)) || null; } catch (e) {} };
 try { loadVoice(); speechSynthesis.onvoiceschanged = loadVoice; } catch (e) {}
+// 假名雨專用：單一個音很短，先停 0.2 秒避免開頭被切掉，放慢唸，並自動唸第二次
+let kanaTok = 0;
+function sayKana(text, once) {
+  const tok = ++kanaTok;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  const one = (next) => {
+    if (tok !== kanaTok) return;
+    try {
+      const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice;
+      u.rate = Math.max(0.5, S.set.rate * 0.7); u.volume = 1;
+      let done = false; const fin = () => { if (done) return; done = true; if (next) setTimeout(next, 450); };
+      u.onend = fin; u.onerror = fin; setTimeout(fin, 1600);
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  };
+  setTimeout(() => one(once ? null : () => one(null)), 200);
+}
 function say(text, slow) {
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice; u.rate = S.set.rate * (slow ? 0.65 : 1); speechSynthesis.speak(u); } catch (e) {}
 }
@@ -2616,7 +2633,7 @@ function flip(el) {
 
 /* 3. 假名雨 */
 let rafId = 0;
-function stopRain() { cancelAnimationFrame(rafId); rafId = 0; }
+function stopRain() { cancelAnimationFrame(rafId); rafId = 0; kanaTok++; }
 function gRain() {
   const ids = pool();
   openOv(top('假名雨') + `<div class="hud"><span>分數 <b id="rs">0</b></span><button class="btn" data-x="rsay" style="min-height:40px">${'再聽一次'}</button><span class="lives" id="rl"></span></div>
@@ -2638,7 +2655,7 @@ function newTarget() {
   const on = G.drops.filter(d => d.y < ($('#field').clientHeight * 0.45));
   const t = on.length && Math.random() < 0.6 ? rand(on).id : pickWeighted(G.ids, 1)[0];
   G.target = t; if (!on.some(d => d.id === t)) spawn(t);
-  say(toKata(CARDS[t].kana));
+  sayKana(toKata(CARDS[t].kana));
 }
 function rainTick(now) {
   if (!G || G.id !== 'rain') return;
@@ -3065,7 +3082,7 @@ document.addEventListener('click', e => {
     case 'grid': gridSc = b.dataset.s; renderLearn(); break;
     case 'game': startGame(b.dataset.g); break;
     case 'flip': flip(b); break;
-    case 'rsay': G && G.target && say(toKata(CARDS[G.target].kana)); break;
+    case 'rsay': G && G.target && sayKana(toKata(CARDS[G.target].kana), true); break;
     case 'tile': tapTile(b.dataset.i); break;
     case 'slot': if (G && G.id === 'spell' && !G.lockS) { const i = +b.dataset.i; if (G.fill[i] != null) { G.fill[i] = null; drawSpell(); } } break;
     case 'sclear': if (G && G.id === 'spell') { G.fill = []; drawSpell(); $('#fb').textContent = ''; } break;
