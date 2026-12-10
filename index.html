@@ -2117,8 +2117,9 @@ function bump(kind) {
 let jaVoice = null;
 const loadVoice = () => { try { const v = speechSynthesis.getVoices(); jaVoice = v.find(x => /ja[-_]JP/i.test(x.lang)) || v.find(x => /^ja/i.test(x.lang)) || null; } catch (e) {} };
 try { loadVoice(); speechSynthesis.onvoiceschanged = loadVoice; } catch (e) {}
-// 假名雨專用：單一個音很短，先停 0.2 秒避免開頭被切掉，放慢唸，並自動唸第二次
+// 單一假名的發音：一個音很短，先停 0.3 秒避免開頭被切掉，用「假名發音速度」慢慢唸；自動播放時唸兩次、中間隔 1 秒
 let kanaTok = 0;
+const kRate = () => S.set.krate || 0.45;
 function sayKana(text, once) {
   const tok = ++kanaTok;
   try { speechSynthesis.cancel(); } catch (e) {}
@@ -2126,18 +2127,19 @@ function sayKana(text, once) {
     if (tok !== kanaTok) return;
     try {
       const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice;
-      u.rate = Math.max(0.5, S.set.rate * 0.7); u.volume = 1;
-      let done = false; const fin = () => { if (done) return; done = true; if (next) setTimeout(next, 450); };
-      u.onend = fin; u.onerror = fin; setTimeout(fin, 1600);
+      u.rate = kRate(); u.volume = 1;
+      let done = false; const fin = () => { if (done) return; done = true; if (next) setTimeout(next, 1000); };
+      u.onend = fin; u.onerror = fin; setTimeout(fin, 2500);
       speechSynthesis.speak(u);
     } catch (e) {}
   };
-  setTimeout(() => one(once ? null : () => one(null)), 200);
+  setTimeout(() => one(once ? null : () => one(null)), 300);
 }
 function say(text, slow) {
+  kanaTok++;
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice; u.rate = S.set.rate * (slow ? 0.65 : 1); speechSynthesis.speak(u); } catch (e) {}
 }
-const sayId = id => { const c = CARDS[id]; say(c.kind === 'concept' ? c.ex : toKata(c.kana)); };
+const sayId = (id, auto) => { const c = CARDS[id]; if (c.kind === 'concept') say(c.ex); else sayKana(toKata(c.kana), !auto); };  // auto＝自動播放（唸兩次）
 
 /* ================= 介面骨架 ================= */
 let toastT;
@@ -2157,7 +2159,7 @@ function render() {
 const OV = () => $('#ov');
 let ovClose = null;
 function openOv(html, onClose) { const o = OV(); o.innerHTML = `<div class="in">${html}</div>`; o.classList.add('on'); o.scrollTop = 0; document.body.style.overflow = 'hidden'; ovClose = onClose || null; }
-function closeOv() { const o = OV(); if (ovClose) { const f = ovClose; ovClose = null; f(); } o.classList.remove('on'); o.innerHTML = ''; document.body.style.overflow = ''; try { speechSynthesis.cancel(); } catch (e) {} render(); }
+function closeOv() { kanaTok++; const o = OV(); if (ovClose) { const f = ovClose; ovClose = null; f(); } o.classList.remove('on'); o.innerHTML = ''; document.body.style.overflow = ''; try { speechSynthesis.cancel(); } catch (e) {} render(); }
 const top = (title, frac) => `<div class="ovtop"><button class="iconbtn" data-x="close" aria-label="關閉">${ICON.close}</button>${frac == null ? `<div class="t">${title}</div>` : `<div class="bar"><i style="width:${Math.round(frac * 100)}%"></i></div>`}</div>`;
 
 /* ================= 課程旅程 ================= */
@@ -2404,7 +2406,7 @@ function kanaDetail(id) {
   openOv(top(c.sc === 'h' ? '平假名' : '片假名') + `<div class="stage">${introHtml(c)}
     ${STROKES[c.kana] ? `<div class="pad" id="pad"></div><div class="padbar"><button class="btn" data-x="anim">看筆順</button><button class="btn" data-x="rewrite">重寫</button></div><div class="feedback" id="fb"></div>` : ''}</div>`);
   if (STROKES[c.kana]) mountPad(c.kana, true, m => { $('#fb').className = 'feedback ' + (m <= 2 ? 'ok' : 'no'); $('#fb').textContent = m === 0 ? '完美！' : `完成，錯了 ${m} 筆`; });
-  sayId(id);
+  sayId(id, true);
 }
 function introHtml(c) {
   const kanaCls = c.kana.length > 1 ? 'bigk small' : 'bigk';
@@ -2418,7 +2420,7 @@ function introHtml(c) {
 /* 手寫板 */
 let writer = null;
 function gridSvg() { return '<svg class="grid" viewBox="0 0 100 100"><path d="M50 4V96M4 50H96" stroke="var(--line)" stroke-width=".6" stroke-dasharray="2 2"/></svg>'; }
-function mountPad(ch, outline, onDone) {
+function mountPad(ch, outline, onDone, count = true) {
   const pad = $('#pad'); if (!pad) return;
   pad.innerHTML = gridSvg() + '<div class="hw" id="hw"></div>';
   const W = pad.clientWidth || 280, cs = getComputedStyle(document.documentElement);
@@ -2432,8 +2434,8 @@ function mountPad(ch, outline, onDone) {
     strokeAnimationSpeed: 1.1, delayBetweenStrokes: 180, renderer: 'svg',
     charDataLoader: (c, ok) => ok(STROKES[c]),
   });
-  writer.quiz({showHintAfterMisses: 2, leniency: 1.5, highlightOnComplete: true, onComplete: s => { bump('n'); onDone && onDone(s.totalMistakes); }});
-  pad._re = () => mountPad(ch, outline, onDone);
+  writer.quiz({showHintAfterMisses: 2, leniency: 1.5, highlightOnComplete: true, onComplete: s => { if (count) bump('n'); onDone && onDone(s.totalMistakes); }});
+  pad._re = () => mountPad(ch, outline, onDone, count);
 }
 
 /* ================= 新課程 ================= */
@@ -2443,23 +2445,40 @@ function startLesson(uid) {
   const steps = [];
   for (const id of u.cards) {
     steps.push({t: 'intro', id});
-    if (S.set.write && STROKES[CARDS[id].kana] && CARDS[id].kind !== 'concept') { steps.push({t: 'write', id, o: true}); steps.push({t: 'write', id, o: false}); }
+    if (S.set.write && STROKES[CARDS[id].kana] && CARDS[id].kind !== 'concept') steps.push({t: 'write', id, n: 0, ov: null});
   }
   const qids = u.cards.filter(id => CARDS[id].kind !== 'concept');
   const qs = shuffle(qids.concat(qids)).map((id, i) => ({t: 'q', id, mode: i % 2 ? 'read' : 'listen'}));
   L = {u, steps: steps.concat(qs, [{t: 'end'}]), i: 0, wrong: new Set(), unitIds: qids};
   lessonStep();
 }
+// 練寫：可以一直寫；前兩次有淡色框、第三次起拿掉（可用開關自己切換）；寫滿兩次才出現「下一步」
+function writeMount(s, back) {
+  if (!L || L.steps[L.i] !== s) return;
+  const c = CARDS[s.id], ov = s.ov != null ? s.ov : s.n < 2;
+  $('#wprompt').innerHTML = ov ? `照著淡色框描寫「${esc(c.kana)}」` : `不看框，自己寫「${esc(c.kana)}」（${esc(c.lab)}）`;
+  $('#wov').textContent = ov ? '淡色框：開' : '淡色框：關';
+  $('#wcount').textContent = s.n ? `已寫 ${s.n} 次${s.n >= 2 ? '，可以繼續寫，或按下一步' : ''}` : '';
+  $('#wfoot').innerHTML = back + (s.n >= 2 ? '<button class="btn pri" data-x="lnext">下一步</button>' : '<button class="btn" data-x="lnext">跳過</button>');
+  mountPad(c.kana, ov, m => {
+    if (!L || L.steps[L.i] !== s) return;
+    s.n++;
+    const fb = $('#fb'); if (fb) { fb.className = 'feedback ok'; fb.textContent = m === 0 ? '寫得很好！' : '完成！'; }
+    setTimeout(() => { if (L && L.steps[L.i] === s) { const f = $('#fb'); if (f) { f.className = 'feedback'; f.textContent = ''; } writeMount(s, back); } }, 900);
+  }, s.n < 2);
+}
 function lessonStep() {
   const s = L.steps[L.i], frac = L.i / (L.steps.length - 1);
+  const back = L.i > 0 && ['intro', 'write'].includes(L.steps[L.i - 1].t) ? '<button class="btn" data-x="lprev">上一步</button>' : '';
   if (s.t === 'intro') {
-    openOv(top('', frac) + `<div class="stage">${introHtml(CARDS[s.id])}</div><div class="foot"><button class="btn pri" data-x="lnext">下一步</button></div>`);
-    sayId(s.id);
+    openOv(top('', frac) + `<div class="stage">${introHtml(CARDS[s.id])}</div><div class="foot">${back}<button class="btn pri" data-x="lnext">下一步</button></div>`);
+    sayId(s.id, true);
   } else if (s.t === 'write') {
-    const c = CARDS[s.id];
-    openOv(top('', frac) + `<div class="stage"><p class="prompt">${s.o ? '照著淡色框描寫「' + esc(c.kana) + '」' : '不看框，自己寫一次「' + esc(c.kana) + '」（' + esc(c.lab) + '）'}</p>
-      <div class="pad" id="pad"></div><div class="padbar"><button class="btn" data-x="anim">看筆順</button><button class="btn" data-x="lnext">跳過</button></div><div class="feedback" id="fb"></div></div>`);
-    setTimeout(() => mountPad(c.kana, s.o, m => { const fb = $('#fb'); if (!fb) return; fb.className = 'feedback ok'; fb.textContent = m === 0 ? '寫得很好！' : '完成！'; setTimeout(() => { if (L && L.steps[L.i] === s) { L.i++; lessonStep(); } }, 900); }), 30);
+    openOv(top('', frac) + `<div class="stage"><p class="prompt" id="wprompt"></p>
+      <div class="pad" id="pad"></div><div class="padbar"><button class="btn" data-x="anim">看筆順</button><button class="btn" data-x="wov" id="wov"></button></div>
+      <div class="feedback" id="fb"></div><p class="sub" id="wcount" style="text-align:center;margin:4px 0 0"></p></div>
+      <div class="foot" id="wfoot"></div>`);
+    setTimeout(() => writeMount(s, back), 30);
   } else if (s.t === 'q') {
     question(s.id, s.mode, L.unitIds, frac, ok => { if (!ok) L.wrong.add(s.id); bump('n'); L.i++; lessonStep(); });
   } else {
@@ -2491,7 +2510,7 @@ function question(id, mode, prefer, frac, done, title) {
     : `<p class="prompt">這個字怎麼念？</p><div class="${c.kana.length > 1 ? 'bigk small' : 'bigk'}">${esc(c.kana)}</div>
        <div class="choices">${opts.map(o => `<button data-x="ans" data-k="${esc(o)}">${esc(CARDS[o].lab)}</button>`).join('')}</div>`;
   openOv(head + `<div class="stage">${body}<div class="feedback" id="fb"></div></div><div class="foot" id="qfoot"></div>`);
-  if (mode === 'listen') setTimeout(() => sayId(id), 250);
+  if (mode === 'listen') sayId(id, true);
   Q = {id, done, answered: false};
 }
 let Q = null;
@@ -2534,7 +2553,7 @@ function reviewStep() {
   if (canWrite && Math.random() < 0.15) {
     openOv(top('', frac) + `<div class="stage"><p class="prompt">聽發音，把字寫出來</p><div class="readline"><button class="play" data-x="say" data-k="${esc(it.id)}">${ICON.play}</button><span>${esc(c.lab)}</span></div>
       <div class="pad" id="pad"></div><div class="padbar"><button class="btn" data-x="giveup">想不起來</button></div><div class="feedback" id="fb"></div></div>`);
-    sayId(it.id);
+    sayId(it.id, true);
     R.giveup = () => { R.giveup = null; $('#fb').className = 'feedback no'; $('#fb').textContent = '沒關係，看一次筆順'; writer && writer.cancelQuiz(); writer && writer.showOutline(); writer && writer.animateCharacter({onComplete: () => setTimeout(() => finish(false), 600)}); };
     setTimeout(() => mountPad(c.kana, false, m => { R.giveup = null; const ok = m <= 3; $('#fb').className = 'feedback ' + (ok ? 'ok' : 'no'); $('#fb').textContent = ok ? '寫對了' : '寫出來了，不過錯比較多筆'; setTimeout(() => finish(ok), 900); }), 30);
     return;
@@ -2620,7 +2639,7 @@ function flip(el) {
   if (!G || G.id !== 'match' || G.lock) return;
   const i = +el.dataset.i, c = G.cards[i];
   if (el.classList.contains('up') || el.classList.contains('got')) return;
-  el.classList.add('up'); if (!c.r) say(toKata(c.txt));
+  el.classList.add('up'); if (!c.r) sayKana(toKata(c.txt), true);
   G.open.push(i);
   if (G.open.length === 2) {
     const [a, b] = G.open, A = G.cards[a], B = G.cards[b], ea = $(`.mcard[data-i="${a}"]`), eb = $(`.mcard[data-i="${b}"]`);
@@ -3049,6 +3068,8 @@ function openSettings() {
     <div class="setrow"><div class="grow">外觀</div><select id="stheme" style="width:130px">${[['dark', '深色'], ['light', '淺色'], ['auto', '跟隨系統']].map(([v, l]) => `<option ${v === s.theme ? 'selected' : ''} value="${v}">${l}</option>`).join('')}</select></div>
     <div class="setrow"><div class="grow">每日目標<div class="sub">答幾題算完成（或玩 1 局遊戲）</div></div><select id="sgoal" style="width:110px">${[5, 10, 15, 20, 30].map(n => `<option ${n === s.goal ? 'selected' : ''} value="${n}">${n} 題</option>`).join('')}</select></div>
     <div class="setrow"><div class="grow">發音速度<div class="sub">${jaVoice ? '使用：' + esc(jaVoice.name) : '找不到日文語音，iPhone 可到「設定 › 輔助使用 › 朗讀內容 › 聲音」下載日文聲音'}</div></div><input id="srate" type="range" min="0.6" max="1.1" step="0.05" value="${s.rate}" style="width:120px;padding:0"></div>
+    <div class="setrow"><div class="grow">假名發音速度<div class="sub">單一個假名（字源頁、聽音選字、假名雨）用的速度，越左越慢</div></div><input id="skrate" type="range" min="0.3" max="0.9" step="0.05" value="${s.krate || 0.45}" style="width:120px;padding:0"></div>
+    <div class="setrow"><div class="grow">試聽假名</div><button class="btn" data-x="saytestk">試聽</button></div>
     <div class="setrow"><div class="grow">試聽</div><button class="btn" data-x="saytest">あいうえお</button></div>
     <div class="setrow"><div class="grow">新字要練寫<div class="sub">學新字時描寫一次、自己寫一次</div></div><button class="toggle ${s.write ? 'on' : ''}" data-x="tg" data-k="write" aria-label="切換"></button></div>
     <div class="setrow"><div class="grow">複習時偶爾手寫<div class="sub">每日複習裡少數題目改成聽音寫字</div></div><button class="toggle ${s.rw ? 'on' : ''}" data-x="tg" data-k="rw" aria-label="切換"></button></div></div>
@@ -3058,6 +3079,7 @@ function openSettings() {
   $('#stheme').onchange = e => { S.set.theme = e.target.value; applyTheme(); save(); };
   $('#sgoal').onchange = e => { S.set.goal = +e.target.value; save(); };
   $('#srate').oninput = e => { S.set.rate = +e.target.value; saveSoon(); };
+  $('#skrate').oninput = e => { S.set.krate = +e.target.value; saveSoon(); };
 }
 
 /* ================= 事件 ================= */
@@ -3072,6 +3094,8 @@ document.addEventListener('click', e => {
     case 'lesson': startLesson(b.dataset.u); break;
     case 'locked': toast('先完成前面的課程'); break;
     case 'lnext': if (L) { L.i++; lessonStep(); } break;
+    case 'lprev': if (L && L.i > 0) { L.i--; lessonStep(); } break;
+    case 'wov': if (L && L.steps[L.i] && L.steps[L.i].t === 'write') { const st = L.steps[L.i], cur = st.ov != null ? st.ov : st.n < 2; st.ov = !cur; writeMount(st, L.i > 0 && ['intro', 'write'].includes(L.steps[L.i - 1].t) ? '<button class="btn" data-x="lprev">上一步</button>' : ''); } break;
     case 'anim': if (writer) { writer.cancelQuiz(); writer.showOutline(); writer.animateCharacter({onComplete: () => { const p = $('#pad'); p && p._re && setTimeout(p._re, 400); }}); } break;
     case 'rewrite': { const p = $('#pad'); p && p._re && p._re(); $('#fb') && ($('#fb').textContent = ''); } break;
     case 'ans': answer(b); break;
@@ -3117,6 +3141,7 @@ document.addEventListener('click', e => {
     case 'delcv': { const id = b.dataset.v; if (delArm !== id) { delArm = id; toast('再按一次刪除'); setTimeout(() => delArm = '', 2500); break; } S.cv = S.cv.filter(c => c.id !== id); delete S.v[id]; save(); renderCourseList(); } break;
     case 'settings': openSettings(); break;
     case 'saytest': say('あいうえお'); break;
+    case 'saytestk': sayKana('カ'); break;
     case 'tg': S.set[b.dataset.k] = !S.set[b.dataset.k]; b.classList.toggle('on', S.set[b.dataset.k]); save(); break;
     case 'export': { const t = JSON.stringify(S), fail = () => { $('#imp').value = t; toast('無法自動複製，請手動複製下方文字'); }; try { navigator.clipboard.writeText(t).then(() => toast('已複製，貼到備忘錄保存'), fail); } catch (er) { fail(); } } break;
     case 'import': try { const o = JSON.parse($('#imp').value); if (!o || !o.c) throw 0; S = Object.assign(blank(), o); S.set = Object.assign(blank().set, o.set || {}); applyTheme(); Object.keys(bitsCache).forEach(k => delete bitsCache[k]); save(); toast('還原完成'); closeOv(); } catch (er) { toast('備份文字格式不對'); } break;
