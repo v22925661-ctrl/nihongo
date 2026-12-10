@@ -121,6 +121,7 @@ nav.tabs button.on{color:var(--acc)}
 .ovtop{display:flex;align-items:center;gap:12px;margin-bottom:14px}
 .ovtop .bar{flex:1;height:8px}
 .ovtop .t{font-weight:600;flex:1}
+.ovtop .pkback{min-height:36px;padding:0 12px;font-size:14px;flex:none}
 .stage{flex:1;display:flex;flex-direction:column;gap:14px}
 .bigk{font:600 clamp(110px,34vw,150px)/1 var(--kana);text-align:center;margin:8px 0 0}
 .bigk.small{font-size:clamp(70px,22vw,96px)}
@@ -2281,7 +2282,8 @@ let PK = null;
 const rb = s => esc(s).replace(/\{([^|}]+)\|([^}]+)\}/g, '<ruby>$1<rt>$2</rt></ruby>').replace(/&lt;br&gt;/g, '<br>');
 const plain = s => String(s).replace(/\{([^|}]+)\|[^}]+\}/g, '$1');
 function startPack(id) {
-  PK = {id, items: PACKS[id].map((it, n) => ({it, n})), i: 0, wrong: new Set()};
+  const items = PACKS[id].map((it, n) => ({it, n}));
+  PK = {id, items: S.q[id] ? shuffle(items) : items, i: 0, wrong: new Set(), seen: new Set()};  // 重做時打亂順序
   packStep();
 }
 function packStep() {
@@ -2292,11 +2294,13 @@ function packStep() {
     const sg = SEGS.find(x => x.steps.includes('q:' + PK.id)), nWrong = PK.wrong.size, total = PK.items.length;
     openOv(`<div class="summary"><div class="stamp">${total - nWrong}/${total}</div><h2 style="margin:8px 0">${esc(sg ? sg.t : '')} 練習${first ? '完成' : '再練一次完成'}</h2>
       <p class="sub">${first ? '這些題目明天開始會出現在每日複習。' : ''}${nWrong ? '答錯的題目之後會更常出現。' : '全部一次答對！'}</p></div>
-      <div class="foot"><button class="btn" data-x="close">完成</button>${curStep() ? '<button class="btn pri" data-x="stepov">下一步</button>' : ''}</div>`);
+      <div class="foot"><button class="btn" data-x="close">完成</button><button class="btn" data-x="redo" data-k="q" data-i="${esc(PK.id)}">再做一次</button>${curStep() ? '<button class="btn pri" data-x="stepov">下一步</button>' : ''}</div>`);
     PK = null; return;
   }
   const {it, n} = PK.items[PK.i];
-  renderItem(it, PK.i / PK.items.length, ok => { if (!ok) PK.wrong.add(n); bump('n'); PK.i++; packStep(); });
+  // 答錯過一次就記成錯題（回上一題改對也不會蓋掉）；同一題每日目標只算一次
+  renderItem(it, PK.i / PK.items.length, ok => { if (!ok) PK.wrong.add(n); if (!PK.seen.has(n)) { PK.seen.add(n); bump('n'); } PK.i++; packStep(); });
+  if (PK.i > 0) { const t = $('.ovtop'); t && t.insertAdjacentHTML('beforeend', '<button class="btn pkback" data-x="pkback">上一題</button>'); }
 }
 let QI = null;
 const PLAYROW = `<div class="row" style="justify-content:center;gap:14px"><button class="play lg" style="margin:16px 0" data-x="isay" aria-label="再聽一次">${ICON.play}</button><button class="btn" data-x="isayslow">慢速</button></div>`;
@@ -3132,6 +3136,7 @@ document.addEventListener('click', e => {
     case 'qsay': case 'qsayslow': G && G.cur && say(plain(itemOf(G.cur).jp), x === 'qsayslow'); break;
     case 'sskip': if (G && G.id === 'sprint') { markWeak(G.cur); sprintQ(); } break;
     case 'isay': case 'isayslow': if (QI) { const t = QI.it.jp ? plain(QI.it.jp) : QI.it.c ? QI.it.c.map(plain).join('') : ''; say(t, x === 'isayslow'); } break;
+    case 'pkback': if (PK && PK.i > 0) { QI = null; PK.i--; packStep(); } break;
     case 'inext': if (QI) { const q = QI; QI = null; q.done(b.dataset.ok === '1'); } break;
     case 'btile': buildTap(b.dataset.i); break;
     case 'bslot': if (QI && !QI.answered) { const i = +b.dataset.i; if (QI.fill[i] != null) { QI.fill[i] = null; drawBuild(); } } break;
@@ -3166,7 +3171,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 /* 啟動 */
 reconcile();
 go('home');
-window.__app = {QI: () => QI, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
+window.__app = {QI: () => QI, PK: () => PK, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
 }
 
 </script>
