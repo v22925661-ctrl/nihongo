@@ -2098,6 +2098,19 @@ function pickWeighted(ids, n) {
   }
   return out;
 }
+// 遊戲出題：每一輪每題各出一次（答錯過的題目出兩次），一輪出完才進下一輪；
+// 剛出過的題目要隔至少 5 題才會再出（題目少於 6 題時，盡量隔開，至少不會連續出現）
+function deckNext(g) {
+  const ids = g.ids, n = ids.length; if (n <= 1) return ids[0];
+  const C = Math.min(5, n - 1), hist = g.hist = g.hist || [], recent = new Set(hist.slice(-C)), q = g.quota = g.quota || {};
+  const avail = () => ids.filter(id => q[id] > 0 && !recent.has(id));
+  let cand = avail();
+  if (!cand.length) { ids.forEach(id => q[id] = (q[id] || 0) + (weight(id) > 1 ? 2 : 1)); cand = avail(); }
+  let r = Math.random() * cand.reduce((s, id) => s + q[id], 0), id = cand[0];
+  for (const x of cand) { r -= q[x]; if (r <= 0) { id = x; break; } }
+  q[id]--; hist.push(id); if (hist.length > 30) hist.shift();
+  return id;
+}
 const day = k => (S.days[k] = S.days[k] || {n: 0, g: 0});
 const isDone = k => { const d = S.days[k]; return !!d && (d.f || d.n >= S.set.goal || d.g >= 1); };
 // 一週 5 天制：週一到週日學滿 WGOAL 天就算這週達成；連續紀錄算「連續幾週達成」
@@ -2815,7 +2828,7 @@ function gQuick(kind) {
   quickQ();
 }
 function quickQ() {
-  const id = pickWeighted(G.ids, 1)[0], it = itemOf(id); G.cur = id; G.lock = false;
+  const id = deckNext(G), it = itemOf(id); G.cur = id; G.lock = false;
   const order = shuffle(it.o.map((_, i) => i));
   const head = it.t === 'mc' ? `${it.zh ? `<p class="prompt">${esc(it.zh)}</p>` : ''}${it.q ? `<div class="qbox">${rb(it.q)}</div>` : ''}` : `<p class="prompt">${it.t === 'hear' ? '聽到的是哪一個？' : it.q ? '聽 B 的回答，選意思' : '聽句子選意思'}</p>${it.q ? `<div class="qbox">${rb(it.q)}</div>` : ''}<div class="row" style="justify-content:center;gap:14px"><button class="play lg" style="margin:12px 0" data-x="qsay">${ICON.play}</button><button class="btn" data-x="qsayslow">慢速</button></div>`;
   $('#qq').innerHTML = head + `<div class="choices ${it.t === 'hear' ? '' : 'col'}">${order.map(i => `<button data-x="qans" data-i="${i}">${it.t === 'listen' ? esc(it.o[i]) : rb(it.o[i])}</button>`).join('')}</div>`;
@@ -2839,7 +2852,7 @@ function gPrain() {
 function prainRound() {
   const f = $('#field'); if (!f) return;
   G.drops.forEach(d => d.el.remove()); G.drops = [];
-  const id = pickWeighted(G.ids, 1)[0], it = itemOf(id); G.cur = id;
+  const id = deckNext(G), it = itemOf(id); G.cur = id;
   $('#psent').innerHTML = rb(it.q) + (it.zh ? `<div class="sub" style="font:14px/1.4 -apple-system,sans-serif;margin-top:4px">${esc(it.zh)}</div>` : '');
   shuffle(it.o.map((o, i) => ({o, ok: i === 0}))).forEach((x, lane) => {
     const el = document.createElement('button'); el.className = 'drop'; el.textContent = x.o; el.dataset.x = 'pdrop'; el.style.left = (12.5 + lane * 25) + '%';
@@ -2878,7 +2891,7 @@ function gSprint() {
   sprintQ();
 }
 function sprintQ() {
-  const id = pickWeighted(G.ids, 1)[0], it = itemOf(id); G.cur = id;
+  const id = deckNext(G), it = itemOf(id); G.cur = id;
   $('#szh').textContent = it.zh; $('#fb').textContent = '';
   QI = {it, answered: false, tiles: shuffle(it.c.map(t => ({t})).concat((it.x || []).map(t => ({t})))), fill: [], tries: 0, sprint: 1,
     done: ok => { if (!G || G.id !== 'sprint') return; if (ok) { G.score++; $('#ss').textContent = G.score; } else markWeak(G.cur); sprintQ(); }};
@@ -3214,7 +3227,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 /* 啟動 */
 reconcile();
 go('home');
-window.__app = {QI: () => QI, PK: () => PK, curSeg: () => curSeg, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
+window.__app = {deckNext: g => deckNext(g), QI: () => QI, PK: () => PK, curSeg: () => curSeg, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
 }
 
 </script>
