@@ -249,6 +249,14 @@ ruby rt{font-size:.5em;color:var(--mute);font-weight:500}
 .vrow{border-bottom:1px solid var(--line);padding:12px 2px}
 .vrow .row{gap:10px;align-items:center}
 .vrow rt{font-size:10px;color:var(--mute)}
+.scrub{position:relative;height:34px;margin:6px 0 2px;touch-action:none;cursor:pointer;--scw:rgba(240,90,60,.42)}
+@supports (color:color-mix(in srgb,red,blue)){.scrub{--scw:color-mix(in srgb,var(--acc) 42%,var(--panel2))}}
+.scrub .sct{position:absolute;left:0;right:0;top:13px;height:8px;border-radius:9px}
+.scrub .sch{position:absolute;top:6px;left:0;width:22px;height:22px;margin-left:-11px;border-radius:50%;background:var(--acc);box-shadow:0 1px 6px rgba(0,0,0,.35);transition:transform .1s}
+.scrub.drag .sch{transform:scale(1.25)}
+.scrow{justify-content:space-between;margin:2px 0 10px}
+.scrow .btn{min-height:38px;padding:0 12px;font-size:14px}
+.scrow .sub{font-variant-numeric:tabular-nums}
 
 </style>
 </head>
@@ -2255,11 +2263,12 @@ function renderCourseList() {
   renderSegInfo();
 }
 function renderSegInfo() {
-  const el = $('#seginfo'); if (!el) return;
+  const el = $('#seginfo'); if (!el || scrubbing) return;
   if (!curSeg) { el.innerHTML = ''; return; }
   const p = segPctOf(curSeg), steps = JOURNEY.filter(st => st.sg === curSeg && st.k !== 'v'), nx = steps.find(st => !stepDone(st));
   el.innerHTML = `<div class="card nowplay"><div class="row"><div class="grow"><span class="sub">${esc(lessonName(curSeg.L))}</span><h3>${esc(curSeg.t)}</h3></div><span class="sub">${Math.round(p * 100)}%</span></div>
-    <div class="bar" style="margin:8px 0"><i style="width:${Math.round(p * 100)}%"></i></div>
+    <div class="scrub" id="scrub" data-s="${curSeg.id}"><div class="sct" style="background:${watchedGrad(curSeg)}"></div><b class="sch" id="sch"></b></div>
+    <div class="row scrow"><button class="btn" data-x="segsk" data-d="-10">⟲ 10 秒</button><span class="sub" id="sctime"></span><button class="btn" data-x="segsk" data-d="10">10 秒 ⟳</button></div>
     ${p >= 0.9 ? (nx ? `<button class="btn pri wide" data-x="segprac" data-s="${curSeg.id}">這段看完了，去做練習</button>` : `<button class="btn pri wide" data-x="step">繼續下一步</button>`) : `<p class="sub" style="margin:0">看到九成就會開放這一段的練習。播到這段結尾會自動暫停。</p>`}</div>`;
 }
 function segPractice(id) {
@@ -2271,6 +2280,39 @@ function segPractice(id) {
   openOv(top(sg.t) + `<div class="stage">${steps.map(st => { const lb = stepLabel(st); return `<button class="unit" data-x="redo" data-k="${st.k}" data-i="${st.id}"><span class="seal">済</span><span class="grow"><span class="${lb.kana ? 'k' : ''}" style="${lb.kana ? '' : 'font-weight:600'}">${esc(lb.kana ? lb.s : lb.h)}</span><span class="sub" style="display:block">${esc(lb.kana ? lb.h : lb.s)}</span></span><span class="st done">再練一次</span></button>`; }).join('')}</div>`);
 }
 let curSeg = null;
+/* ---- 這一段的拖拉條：只涵蓋這一段，拖放後跳到該位置；淡色＝已看過的部分 ---- */
+let scrubbing = false;
+const fmtT = x => { x = Math.max(0, Math.round(x)); return Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0'); };
+function watchedGrad(sg) {
+  const A = bits(vidOf(sg.L)), i0 = Math.floor(sg.a / BUCK), i1 = Math.max(i0 + 1, Math.ceil(sg.b / BUCK)), n = i1 - i0, W = 'var(--scw)', E = 'transparent', st = [];
+  let run = null, from = 0;
+  for (let i = 0; i <= n; i++) { const h = i < n && hasB(A, i0 + i) ? W : E; if (h !== run) { if (run !== null) st.push(`${run} ${(from / n * 100).toFixed(2)}% ${(i / n * 100).toFixed(2)}%`); run = h; from = i; } }
+  return `linear-gradient(90deg, ${st.join(', ')}), var(--panel2)`;
+}
+function scrubShow(t) {
+  const sg = curSeg, h = $('#sch'), tm = $('#sctime'); if (!sg || !h) return;
+  const x = Math.min(1, Math.max(0, (t - sg.a) / (sg.b - sg.a)));
+  h.style.left = (x * 100) + '%'; if (tm) tm.textContent = fmtT(t - sg.a) + ' / ' + fmtT(sg.b - sg.a);
+}
+function segSeek(t) {
+  const sg = curSeg; if (!sg) return;
+  t = Math.min(sg.b - 1, Math.max(sg.a, t));
+  if (t < sg.b - 1.5 && endPaused === sg.id) endPaused = '';   // 往回拉之後，播到結尾仍會自動暫停
+  const vid = vidOf(sg.L);
+  if (YTP && curVid === vid && YTP.seekTo) { try { YTP.seekTo(t, true); YTP.playVideo(); } catch (e) {} lastT = t; }
+  else playAt(vid, t);
+  scrubShow(t);
+}
+setInterval(() => { if (scrubbing || !curSeg || !$('#sch')) return; let t = curSeg.a; try { if (YTP && YTP.getCurrentTime && curVid === vidOf(curSeg.L)) t = YTP.getCurrentTime(); } catch (e) {} scrubShow(t); }, 300);
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest && e.target.closest('#scrub'); if (!el || !curSeg) return;
+  e.preventDefault(); scrubbing = true; const sg = curSeg, r = el.getBoundingClientRect();
+  const at = ev => sg.a + Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * (sg.b - sg.a);
+  let t = at(e); scrubShow(t); el.classList.add('drag');
+  const mv = ev => { t = at(ev); scrubShow(t); };
+  const up = () => { document.removeEventListener('pointermove', mv); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); el.classList.remove('drag'); scrubbing = false; segSeek(t); };
+  document.addEventListener('pointermove', mv); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+});
 function playSeg(sg) {
   curSeg = sg; openL = sg.L; endPaused = '';
   const vid = vidOf(sg.L); playAt(vid, resumePoint(vid, sg.a, sg.b));
@@ -3075,7 +3117,7 @@ function openSettings() {
     <div class="setrow"><div class="grow">假名發音速度<div class="sub">單一個假名（字源頁、聽音選字、假名雨）用的速度，越左越慢</div></div><input id="skrate" type="range" min="0.3" max="0.9" step="0.05" value="${s.krate || 0.45}" style="width:120px;padding:0"></div>
     <div class="setrow"><div class="grow">試聽假名</div><button class="btn" data-x="saytestk">試聽</button></div>
     <div class="setrow"><div class="grow">試聽</div><button class="btn" data-x="saytest">あいうえお</button></div>
-    <div class="setrow"><div class="grow">新字要練寫<div class="sub">學新字時描寫一次、自己寫一次</div></div><button class="toggle ${s.write ? 'on' : ''}" data-x="tg" data-k="write" aria-label="切換"></button></div>
+    <div class="setrow"><div class="grow">新字要練寫<div class="sub">學新字時練寫（前兩次有淡色框，可以一直寫）</div></div><button class="toggle ${s.write ? 'on' : ''}" data-x="tg" data-k="write" aria-label="切換"></button></div>
     <div class="setrow"><div class="grow">複習時偶爾手寫<div class="sub">每日複習裡少數題目改成聽音寫字</div></div><button class="toggle ${s.rw ? 'on' : ''}" data-x="tg" data-k="rw" aria-label="切換"></button></div></div>
     <div class="card"><h3>備份</h3><p class="sub" style="margin:2px 0 10px">資料只存在這支手機上。換手機或清除 Safari 資料前，先複製備份文字存到備忘錄。</p>
     <button class="btn wide" data-x="export">複製備份文字</button><textarea id="imp" rows="3" placeholder="要還原時，把備份文字貼在這裡" style="margin-top:10px"></textarea><button class="btn wide" data-x="import" style="margin-top:8px">從備份還原</button></div>
@@ -3115,6 +3157,7 @@ document.addEventListener('click', e => {
     case 'slot': if (G && G.id === 'spell' && !G.lockS) { const i = +b.dataset.i; if (G.fill[i] != null) { G.fill[i] = null; drawSpell(); } } break;
     case 'sclear': if (G && G.id === 'spell') { G.fill = []; drawSpell(); $('#fb').textContent = ''; } break;
     case 'snext': if (G && G.id === 'spell') { G.i++; spellQ(); } break;
+    case 'segsk': if (curSeg) { let t = curSeg.a; try { if (YTP && YTP.getCurrentTime && curVid === vidOf(curSeg.L)) t = YTP.getCurrentTime(); } catch (e) {} segSeek(t + +b.dataset.d); } break;
     case 'playseg': { const sg = SEGS.find(x => x.id === b.dataset.s); playSeg(sg); window.scrollTo({top: 0, behavior: 'smooth'}); } break;
     case 'segprac': segPractice(b.dataset.s); break;
     case 'step': doStep(curStep()); break;
@@ -3171,7 +3214,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { sav
 /* 啟動 */
 reconcile();
 go('home');
-window.__app = {QI: () => QI, PK: () => PK, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
+window.__app = {QI: () => QI, PK: () => PK, curSeg: () => curSeg, cur: () => { const c = curStep(); return c && {k: c.k, id: c.id, sg: c.sg.id}; }, watch: (a, b, vid) => { vid = vid || COURSE.id; for (let i = Math.floor(a / BUCK); i < Math.floor(b / BUCK); i++) setB(vid, i); storeBits(vid); render(); }, SEGS, PACKS, Q: () => Q, G: () => G, S: () => S, CARDS, UNITS, WORDS, tokens, okWords, VOCAB, WD, VL: () => VL, VQ: () => VQ, STROKES, L: () => L, R: () => R, CURW: () => CURW};
 }
 
 </script>
